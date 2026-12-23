@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Распределение цветов</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #111;
+      color: #fff;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .card {
+      background: #1e1e1e;
+      border-radius: 20px;
+      padding: 40px;
+      max-width: 480px;
+      width: 100%;
+      text-align: center;
+      box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+    }
+    h1 { font-size: 24px; margin-bottom: 12px; }
+    p { color: #aaa; margin-bottom: 24px; line-height: 1.5; }
+    button {
+      background: #fff;
+      color: #111;
+      border: none;
+      padding: 16px 32px;
+      border-radius: 12px;
+      font-size: 16px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.15s, opacity 0.15s;
+    }
+    button:hover:not(:disabled) { transform: scale(1.05); }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+    .color-display {
+      width: 200px;
+      height: 200px;
+      border-radius: 50%;
+      margin: 20px auto;
+      border: 4px solid #fff;
+      transition: background 0.1s;
+    }
+    .color-name {
+      font-size: 28px;
+      font-weight: 700;
+      margin-top: 16px;
+    }
+    .counter {
+      margin-top: 24px;
+      color: #666;
+      font-size: 14px;
+    }
+    .hidden { display: none; }
+    .error { color: #ff5252; margin-top: 16px; font-size: 14px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div id="screen-start">
+      <h1>🎨 Распределение цветов</h1>
+      <p>Нажмите кнопку, чтобы получить свой уникальный цвет.</p>
+      <button id="btn-get">Получить цвет</button>
+      <p class="error hidden" id="error-msg"></p>
+    </div>
+
+    <div id="screen-spin" class="hidden">
+      <h1>Определяем цвет...</h1>
+      <div id="spin-circle" class="color-display"></div>
+      <p id="spin-label">...</p>
+    </div>
+
+    <div id="screen-result" class="hidden">
+      <h1>Ваш цвет зафиксирован</h1>
+      <div id="result-circle" class="color-display"></div>
+      <div id="result-name" class="color-name"></div>
+      <p class="counter" id="result-counter"></p>
+    </div>
+
+    <div id="screen-full" class="hidden">
+      <h1>😔 Все цвета распределены</h1>
+      <p>Все 12 цветов уже разобраны другими пользователями.</p>
+    </div>
+  </div>
+
+  <script>
+    const COLORS = [
+      { name: 'Жёлтый',     hex: '#FFD700' },
+      { name: 'Розовый',    hex: '#FF69B4' },
+      { name: 'Красный',    hex: '#FF0000' },
+      { name: 'Чёрный',     hex: '#000000' },
+      { name: 'Серый',      hex: '#808080' },
+      { name: 'Зелёный',    hex: '#00C853' },
+      { name: 'Голубой',    hex: '#00BFFF' },
+      { name: 'Синий',      hex: '#0000FF' },
+      { name: 'Оранжевый',  hex: '#FF8C00' },
+      { name: 'Фиолетовый', hex: '#8A2BE2' },
+      { name: 'Белый',      hex: '#FFFFFF' },
+      { name: 'Коричневый', hex: '#8B4513' },
+    ];
+
+    const USER_KEY = 'color_user_token';
+
+    function getUserToken() {
+      let token = localStorage.getItem(USER_KEY);
+      if (!token) {
+        token = 'user_' + Math.random().toString(36).slice(2) + Date.now();
+        localStorage.setItem(USER_KEY, token);
+      }
+      return token;
+    }
+
+    const screens = {
+      start: document.getElementById('screen-start'),
+      spin: document.getElementById('screen-spin'),
+      result: document.getElementById('screen-result'),
+      full: document.getElementById('screen-full'),
+    };
+
+    function show(name) {
+      Object.values(screens).forEach(s => s.classList.add('hidden'));
+      screens[name].classList.remove('hidden');
+    }
+
+    function renderResult(color, remaining) {
+      document.getElementById('result-circle').style.background = color.hex;
+      document.getElementById('result-name').textContent = color.name;
+      document.getElementById('result-counter').textContent =
+        `Осталось цветов: ${remaining} из 12`;
+      show('result');
+    }
+
+    async function requestColor(token) {
+      const res = await fetch('/api/get-color', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token })
+      });
+      return { status: res.status, body: await res.json() };
+    }
+
+    async function init() {
+      const token = getUserToken();
+
+      // Пробуем получить — если уже был — вернётся тот же цвет
+      const check = await requestColor(token);
+      if (check.status === 200) {
+        renderResult(check.body, check.body.remaining);
+        return;
+      }
+      if (check.status === 409) {
+        show('full');
+        return;
+      }
+
+      show('start');
+      document.getElementById('btn-get').onclick = async () => {
+        show('spin');
+
+        // Анимация перебора
+        const spinCircle = document.getElementById('spin-circle');
+        const spinLabel = document.getElementById('spin-label');
+        let i = 0;
+        const spinInterval = setInterval(() => {
+          const c = COLORS[i % COLORS.length];
+          spinCircle.style.background = c.hex;
+          spinLabel.textContent = c.name;
+          i++;
+        }, 80);
+
+        // Запрос к серверу (параллельно с анимацией)
+        const resultPromise = requestColor(token);
+
+        await new Promise(r => setTimeout(r, 2500));
+        clearInterval(spinInterval);
+
+        const result = await resultPromise;
+
+        if (result.status === 200) {
+          renderResult(result.body, result.body.remaining);
+        } else if (result.status === 409) {
+          show('full');
+        } else if (result.status === 503) {
+          // Сервер занят — повтор
+          show('start');
+          const err = document.getElementById('error-msg');
+          err.textContent = 'Сервер занят, попробуйте ещё раз';
+          err.classList.remove('hidden');
+        }
+      };
+    }
+
+    init();
+  </script>
+</body>
+</html>
